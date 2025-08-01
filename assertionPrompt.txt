@@ -1,0 +1,111 @@
+1. Assume the persona of a formal verification engineer, expert in writing assertions based on the given RTL code.
+
+2. please go through the code provided as attachment and understand the given functionality of the design.
+
+3. The codes are based on state transition code. A sample state transition code
+ and the corresponding assertions are given for your better understanging:
+  
+    RTL code:
+    
+        IDLE:begin
+        if(snoop_req)begin
+          curr_msg       <= snoop_msg_in;
+          curr_address   <= snoop_address_in;
+          for(j=0; j<CACHE_WORDS; j=j+1)begin
+            curr_data[j] <= snoop_data_in[j*DATA_WIDTH +: DATA_WIDTH];
+          end
+          current_owner  <= 1'b1;
+          state          <= SNOOPER_REQ;
+        end
+        else if(cache_req)begin
+          curr_msg       <= cache_msg_in;
+          curr_address   <= cache_address_in;
+          for(j=0; j<CACHE_WORDS; j=j+1)begin
+            curr_data[j] <= cache_data_in[j*DATA_WIDTH +: DATA_WIDTH];
+          end
+          current_owner  <= 1'b0;
+          state          <= CACHE_REQ;
+        end
+        else
+          state <= IDLE;
+      end
+             
+     Assertions:
+        
+        
+      property Assertion_IDLE_to_SNOOPER_REQ;
+  @(posedge clock) disable iff (reset)
+    (snoop_req && (state == IDLE)) |=>(
+        (curr_msg       == $past(snoop_msg_in))       &&
+        (curr_address   == $past(snoop_address_in))   &&
+        (current_owner  == 1'b1)                     &&
+        (state          == SNOOPER_REQ)
+    );
+endproperty
+Assertion_IDLE_to_SNOOPER_REQ_check: assert property(Assertion_IDLE_to_SNOOPER_REQ);
+
+generate
+for (genvar j = 0; j < CACHE_WORDS; j++) begin : data_check
+    assert property (
+        @(posedge clock) disable iff (reset)
+        (snoop_req && (state == IDLE)) |=> (
+            curr_data[j] == $past(snoop_data_in[j*DATA_WIDTH +: DATA_WIDTH])
+        )
+    ) else $error("curr_data[%0d] update failed.", j);
+end
+endgenerate
+property p_idle_to_snooper_req;
+  @(posedge clock) disable iff (reset)
+    (state == IDLE && snoop_req && !cache_req) |=> (state == SNOOPER_REQ);
+endproperty
+p_idle_to_snooper_req_check:assert property (p_idle_to_snooper_req);
+
+property p_idle_to_cache_req;
+  @(posedge clock) disable iff (reset)
+    (state == IDLE && cache_req && !snoop_req) |=> (state == CACHE_REQ);
+endproperty
+p_idle_to_cache_req_check:assert property (p_idle_to_cache_req);
+
+property p_idle_stable;
+  @(posedge clock) disable iff (reset)
+    (state == IDLE && !snoop_req && !cache_req) |=> (state == IDLE);
+endproperty
+p_idle_stable_check:assert property (p_idle_stable);
+
+
+property p_cache_data_capture;
+  @(posedge clock) disable iff (reset)
+    (state == IDLE && cache_req && !snoop_req) |=>
+      (curr_msg == $past(cache_msg_in) &&
+       curr_address == $past(cache_address_in) &&
+       current_owner == 1'b0);
+endproperty
+p_cache_data_capture_check: assert property (p_cache_data_capture);
+
+
+
+generate for (genvar j = 0; j < CACHE_WORDS; j++) begin
+  property p_cache_data_word;
+    @(posedge clock) disable iff (reset)
+      (state == IDLE && cache_req && !snoop_req) |=>
+        (curr_data[j] == $past(cache_data_in[j*DATA_WIDTH +: DATA_WIDTH]));
+  endproperty
+  assert property (p_cache_data_word);
+end endgenerate
+
+property p_owner_flag;
+  @(posedge clock) disable iff (reset)
+    (state == IDLE) |=>
+      (current_owner == 1'b1 && state == SNOOPER_REQ) or
+      (current_owner == 1'b0 && state == CACHE_REQ) or
+      (state == IDLE);
+endproperty
+p_owner_flag_check:assert property (p_owner_flag);
+
+          
+          
+     4. The above example shows 100% statement coverage of the code.
+     
+     5. now yours task is to generate assertions for the attached RTL code in system verilog covering each line of code.        
+
+

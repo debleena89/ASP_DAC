@@ -1,0 +1,173 @@
+
+always @(posedge clock)begin
+  if(reset)begin
+    bus_control         <= {BUS_SIG_WIDTH{1'b0}};
+    r_curr_master       <= {(log2(NUM_CACHES)){1'b0}};
+    transaction_owner   <= {(log2(NUM_CACHES)){1'b0}};
+    r_curr_master_valid <= 1'b0;
+    bus_en              <= 1'b0;
+    req_ready           <= 1'b0;
+    state               <= IDLE;
+  end
+  else begin
+    case(state)
+          IDLE: begin  
+          if(|requests & next_valid)begin
+          bus_control         <= serve_next;
+          r_curr_master       <= serve_next;
+          transaction_owner   <= serve_next;
+          r_curr_master_valid <= 1'b1;
+          bus_en              <= 1'b1;
+          if((w_msg_in[serve_next] == WB_REQ) | (w_msg_in[serve_next] == FLUSH))
+          begin
+            req_ready <=         1'b1;
+            state     <= WAIT_FOR_MEM;
+          end
+          else
+            state     <=      WAIT_EN;
+        end
+        else begin
+          state <= IDLE;
+        end
+      end
+      WAIT_EN: begin
+        if(&tr_en_access)begin
+          if(bus_msg == WS_BCAST)begin
+            bus_control <= {BUS_SIG_WIDTH{1'b0}};
+            bus_en      <= 1'b0;
+            req_ready   <= 1'b1;
+            state       <= END_TRANSACTION;
+          end
+          else if(bus_msg == REQ_FLUSH)begin
+            bus_control         <= {BUS_SIG_WIDTH{1'b0}};
+            bus_en              <= 1'b0;
+            req_ready           <= 1'b1;
+            r_curr_master       <= transaction_owner;
+            r_curr_master_valid <= 1'b1;
+            state               <= WAIT_FOR_MEM;
+          end
+          else begin
+            bus_control         <= transaction_owner;
+            bus_en              <= 1'b1;
+            req_ready           <= 1'b1;
+            r_curr_master       <= transaction_owner;
+            r_curr_master_valid <= 1'b1;
+            state               <= WAIT_FOR_MEM;
+          end
+        end
+        else if(coh_op_valid)begin
+          bus_control         <= coh_op_cache;
+          bus_en              <= 1'b1;
+          r_curr_master       <= coh_op_cache;
+          r_curr_master_valid <= 1'b1;
+          state     <= COHERENCE_OP;
+        end
+        else if(bus_msg == NO_REQ)begin
+          bus_control         <= {BUS_SIG_WIDTH{1'b0}};
+          bus_en              <= 1'b0;
+          req_ready           <= 1'b0;
+          r_curr_master       <= {BUS_SIG_WIDTH{1'b0}};
+          r_curr_master_valid <= 1'b0;
+          state               <= IDLE;
+        end
+        else begin
+          state <= WAIT_EN;
+        end
+      end
+      WAIT_FOR_MEM:begin
+        if(mem2controller_msg == REQ_FLUSH)begin
+          bus_control         <= MEM_PORT;
+          bus_en              <= 1'b1;
+          r_curr_master       <= 0;
+          r_curr_master_valid <= 1'b0;
+          req_ready           <= 1'b0;
+          state               <= WAIT_EN;
+        end
+        else if((mem2controller_msg == MEM_RESP) | (mem2controller_msg == 
+        MEM_RESP_S) | (mem2controller_msg == MEM_C_RESP))begin
+          bus_control         <= MEM_PORT;
+          bus_en              <= 1'b1;
+          r_curr_master       <= transaction_owner;
+          r_curr_master_valid <= 1'b1;
+          req_ready           <= 1'b0;
+          state               <= END_TRANSACTION;
+        end      
+        else if(mem2controller_msg == HOLD_BUS)begin
+          bus_control         <= MEM_PORT;
+          bus_en              <= 1'b1;
+          r_curr_master       <= MEM_PORT;
+          r_curr_master_valid <= 1'b1;
+          req_ready           <= 1'b0;
+          state               <= MEM_HOLD;
+        end
+        else begin
+          state <= WAIT_FOR_MEM;
+        end
+      end
+      END_TRANSACTION:begin
+        if(w_msg_in[r_curr_master] == EN_ACCESS)begin
+          bus_control         <= {BUS_SIG_WIDTH{1'b0}};
+          bus_en              <= 1'b0;
+          r_curr_master       <= transaction_owner;
+          r_curr_master_valid <= 1'b1;
+          state               <= WAIT_EN;
+        end
+        else if(w_msg_in[r_curr_master] == HOLD_BUS)begin
+          bus_control         <= r_curr_master;
+          bus_en              <= 1'b1;
+          state <= HOLD;
+        end
+        else if(w_msg_in[r_curr_master] == NO_REQ)begin
+          bus_control         <= {BUS_SIG_WIDTH{1'b0}};
+          bus_en              <= 1'b0;
+          req_ready           <= 1'b0;
+          r_curr_master       <= {(log2(NUM_CACHES)){1'b0}};
+          r_curr_master_valid <= 1'b0;
+          state               <= IDLE;
+        end
+        else begin
+          state <= END_TRANSACTION;
+        end
+      end
+      COHERENCE_OP:begin
+          if(mem2controller_msg == MEM_C_RESP)begin
+            bus_control         <= MEM_PORT;
+            bus_en              <= 1'b1;
+            state               <= END_TRANSACTION;
+          end
+      end
+      HOLD:begin
+        if(w_msg_in[r_curr_master] == EN_ACCESS)begin
+          bus_control         <= {BUS_SIG_WIDTH{1'b0}};
+          bus_en              <= 1'b0;
+          r_curr_master       <= transaction_owner;
+          r_curr_master_valid <= 1'b1;
+          state               <= WAIT_EN;
+        end
+        else if((w_msg_in[r_curr_master] == C_WB) | (w_msg_in[r_curr_master] == 
+        C_FLUSH))begin
+          bus_control         <= r_curr_master;
+          bus_en              <= 1'b1;
+          r_curr_master_valid <= 1'b1;
+          state               <= COHERENCE_OP;
+        end
+      end
+      MEM_HOLD:begin
+        if(mem2controller_msg == NO_REQ)begin
+          bus_control         <= transaction_owner;
+          bus_en              <= 1'b1;
+          req_ready           <= 1'b0;
+          r_curr_master       <= transaction_owner;
+          r_curr_master_valid <= 1'b1;
+          state               <= WAIT_EN;
+        end
+        else 
+          state <= MEM_HOLD;
+      end
+      default:begin
+        state <= IDLE;
+      end
+    endcase
+  end
+end
+
